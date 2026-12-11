@@ -60,6 +60,61 @@ whether you are the host or a client, and the node. **Hold `players_key`** —
 `alt` by default — to list who is there; let go and the list goes away again.
 Any key name works (`tab`, `shift`, `f7`, `p`, `0x12`).
 
+## Playing on a LAN, without Internet
+
+The mod can run its own relay, so a lobby lives on one PC of your network and
+nothing leaves the house. It speaks the same protocol as the ROCKNITE nodes
+([`src/relay.rs`](src/relay.rs)): no TLS, no account, meant for a trusted LAN.
+
+**In the game** (Kerosene menu > Addons > Kerosene Multi > Multiplayer >
+**Local network**):
+
+| Row | What it does |
+|---|---|
+| `Host a LAN server on this PC` | Runs the relay inside the game (port 7777, `lan_port`). The game then plays on it too. |
+| `Your address` | What the other players type, like `192.168.1.20:7777`. |
+| `Join a LAN server` | The host's address; empty goes back to the Internet. |
+| `Use the Internet instead` | Forgets the LAN server. |
+| `Network` | Which of the two the mod plays on right now. |
+
+1. Host: switch `On`, `Host a LAN server on this PC`, then `Create a private
+   lobby` on the Multiplayer page: it shows a 6-character code. Windows may ask
+   to let the game through its firewall: allow it on *Private* networks.
+2. Everyone else: switch `On`, type the host's address under `Join a LAN
+   server`, then `Join with a code` on the Multiplayer page.
+
+The same keys are in `Multi/settings.ini`: `lan_host=` (the host's address),
+`lan_serve=1`, `lan_port=`. A PC without the game can host with
+`lanrelay.exe` ([`src/bin/lanrelay.rs`](src/bin/lanrelay.rs)); it prints the
+address to use. Lobbies live only as long as the relay does.
+
+If a client stutters, the host's street is the usual cause: lower `ent_max`
+(peds and cars handed out, default 8) or set `entities=0`. `ViceHook.log` has a
+`load: N passes a second` line every ten seconds that shows it.
+
+## Install on Windows, no Wine
+
+```powershell
+.\windows\build.ps1                 # -> dist\KeroseneMulti-<version>.zip
+.\windows\install.ps1 -Mods "D:\path\to\launcher\mods"
+```
+
+The zip holds `Multi.asi`, `Multi\settings.ini`, `lanrelay.exe`, the installer
+and [`windows/INSTALL.txt`](windows/INSTALL.txt), which is what to give
+friends. Pushing a tag `vX.Y.Z` makes GitHub Actions
+([`.github/workflows/release.yml`](.github/workflows/release.yml)) build it and
+attach it to the release.
+
+## Fork notice
+
+This repository is a fork of
+[Satanas1275/Kerosene-multiplayer](https://github.com/Satanas1275/Kerosene-multiplayer).
+Changes: the LAN relay and its page in the Addons menu, each player drawn with
+the character they actually play (`pm` in the packet), a cap on the host's
+street (`ent_max`), a fallback car when a peer's car will not stream in, and
+the native Windows build and installer. Same licence, same credit to the
+original author (see below).
+
 ## The menu (Addons > Kerosene Multi)
 
 The mod is an **addon**: Kerosene's own menu carries it, under

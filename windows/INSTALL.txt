@@ -1,0 +1,30 @@
+KEROSENE MULTI - LAN edition
+============================
+
+Play GTA VI co-op with friends on the same network. No Internet needed.
+
+1. Close the game. Run install.ps1 (right-click > Run with PowerShell), or copy
+   mods\Multi.asi and mods\Multi\ into your launcher's "mods" folder (next to
+   ViceHook.dll). For a launcher that is not at %LOCALAPPDATA%\victory:
+       .\install.ps1 -Mods "D:\path\to\launcher\mods"
+
+2. Start the game with the same version of this mod on every PC.
+
+3. On the PC that hosts:
+     Kerosene menu > Addons > Kerosene Multi > Multiplayer
+       - turn "On" on
+     > Local network (no Internet)
+       - turn "Host a LAN server on this PC" on; note "Your address"
+     back on the Multiplayer page: "Create a private lobby" -> a 6-character code.
+   Windows may ask to let the game through its firewall: allow it on Private
+   networks.
+
+4. On the other PCs:
+     Multiplayer: turn "On" on
+     > Local network: "Join a LAN server" = the host's address (e.g. 192.168.1.20)
+     back on Multiplayer: "Join with a code" = the host's code.
+
+No game on the host PC? Run lanrelay.exe there instead, and use the address it prints.
+
+If a PC lags: in Multi\settings.ini lower ent_max (default 8), or set entities=0.
+See README.md for everything else.
