@@ -307,6 +307,61 @@ unsafe extern "C" fn refresh_list(_user: *mut c_void) {
     }
 }
 
+/// Runs a relay in this game for the other PCs of the LAN.
+unsafe extern "C" fn on_lan_serve(_user: *mut c_void, value: i32) {
+    if let Some(shared) = crate::game::shared() {
+        shared.ask(Command::LanServe(value != 0));
+    }
+}
+
+/// Another PC's relay, `IP` or `IP:port`; empty goes back to the Internet.
+unsafe extern "C" fn on_lan_host(_user: *mut c_void, value: *const c_char) {
+    let typed = unsafe { text_of(value) };
+    let host = crate::config::clean_host(&typed);
+    if host.is_empty() && !typed.trim().is_empty() {
+        unsafe { notify("Type the other PC's address, like 192.168.1.20 or 192.168.1.20:7777") };
+        return;
+    }
+    if let Some(shared) = crate::game::shared() {
+        shared.ask(Command::LanHost(host));
+    }
+}
+
+unsafe extern "C" fn use_internet(_user: *mut c_void) {
+    if let Some(shared) = crate::game::shared() {
+        shared.ask(Command::LanHost(String::new()));
+    }
+}
+
+/// Which network the mod plays on.
+unsafe extern "C" fn network_text(_user: *mut c_void, out: *mut c_char, capacity: u32) {
+    let cfg = crate::game::live_config().unwrap_or_default();
+    let line = if cfg.lan_host.is_empty() {
+        "Internet (ROCKNITE nodes)".to_string()
+    } else {
+        format!("Local network, relay {}", cfg.lan_host)
+    };
+    unsafe { put(out, capacity, &line) };
+}
+
+/// The address the friends type, when this game runs a relay.
+unsafe extern "C" fn lan_address_text(_user: *mut c_void, out: *mut c_char, capacity: u32) {
+    let line = match crate::game::shared() {
+        None => "starting...".to_string(),
+        Some(shared) => {
+            let status = shared.status();
+            if !status.lan_error.is_empty() {
+                clip(&format!("error: {}", status.lan_error), 72)
+            } else if !status.lan_addr.is_empty() {
+                status.lan_addr
+            } else {
+                "not hosting".to_string()
+            }
+        }
+    };
+    unsafe { put(out, capacity, &line) };
+}
+
 /// The status line, which the overlay's F8 hides and shows.
 unsafe extern "C" fn on_hud(_user: *mut c_void, value: i32) {
     if let Some(shared) = crate::game::shared() {
@@ -519,6 +574,76 @@ pub extern "C" fn kerosene_addon_init(table: *const ApiV1) -> i32 {
             core::ptr::null_mut(),
         )
     };
+
+    // The local network is a page of its own too: host a relay on this PC, or
+    // point the game at another PC's, and nothing goes to the Internet.
+    let lan = unsafe { (api.menu_create)(context, c"Local network".as_ptr()) };
+    if lan != 0 {
+        let _ = unsafe {
+            (api.add_link)(
+                context,
+                page,
+                c"Local network (no Internet)".as_ptr(),
+                c"Play with PCs on the same network: host a server, or join one.".as_ptr(),
+                lan,
+            )
+        };
+        let _ = unsafe { (api.add_header)(context, lan, c"Host".as_ptr()) };
+        let _ = unsafe {
+            (api.add_toggle)(
+                context,
+                lan,
+                c"Host a LAN server on this PC".as_ptr(),
+                c"Runs the relay inside the game. Then create a lobby as usual; your friends join your address. Windows may ask to allow the game through the firewall.".as_ptr(),
+                i32::from(cfg.lan_serve),
+                on_lan_serve,
+                core::ptr::null_mut(),
+            )
+        };
+        let _ = unsafe {
+            (api.add_info)(
+                context,
+                lan,
+                c"Your address".as_ptr(),
+                c"What the other players type under Join a LAN server.".as_ptr(),
+                lan_address_text,
+                core::ptr::null_mut(),
+            )
+        };
+        let _ = unsafe { (api.add_header)(context, lan, c"Join".as_ptr()) };
+        let _ = unsafe {
+            (api.add_text_input)(
+                context,
+                lan,
+                c"Join a LAN server".as_ptr(),
+                c"The address of the PC that hosts, like 192.168.1.20 (port 7777 is assumed). Then join its lobby with the code.".as_ptr(),
+                c"192.168.1.20".as_ptr(),
+                cstring(&cfg.lan_host).as_ptr(),
+                on_lan_host,
+                core::ptr::null_mut(),
+            )
+        };
+        let _ = unsafe {
+            (api.add_action)(
+                context,
+                lan,
+                c"Use the Internet instead".as_ptr(),
+                c"Forget the LAN server and use the ROCKNITE nodes again.".as_ptr(),
+                use_internet,
+                core::ptr::null_mut(),
+            )
+        };
+        let _ = unsafe {
+            (api.add_info)(
+                context,
+                lan,
+                c"Network".as_ptr(),
+                c"Where the mod plays right now.".as_ptr(),
+                network_text,
+                core::ptr::null_mut(),
+            )
+        };
+    }
 
     // The public list is a page of its own behind a link: the lobby actions
     // stay one press from the top, and the list can be as long as the nodes

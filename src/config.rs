@@ -11,6 +11,13 @@ pub struct Config {
     pub enabled: bool,
     /// Where the node list comes from.
     pub nodes_url: String,
+    /// A relay on the local network, `IP:port`.  Non-empty: it replaces
+    /// `nodes_url`, and nothing goes to the Internet.
+    pub lan_host: String,
+    /// Run that relay inside this game, so friends on the LAN can join it.
+    pub lan_serve: bool,
+    /// The port the relay listens on.
+    pub lan_port: u16,
     /// The product the nodes must accept.
     pub game_id: String,
     /// The private lobby's 6-character code; empty creates a lobby and shows
@@ -46,6 +53,9 @@ pub struct Config {
     pub ent_radius: f32,
     /// Neighbourhood packets per second (1..=10).
     pub ent_hz: u32,
+    /// How many peds and vehicles the host hands out at most (1..=24).  Every
+    /// one is a puppet the client makes, tasks and keeps: fewer is lighter.
+    pub ent_max: usize,
     /// Whether a client keeps its own pedestrians and traffic.  Off: while the
     /// host's world is being received, the game's own population is held at
     /// zero, so what the client draws is the host's street and not a second
@@ -94,6 +104,9 @@ impl Default for Config {
             enabled: false,
             // The service the game's own node list is published at.
             nodes_url: "https://online-services.rocknite-studio.com/nodes.json".into(),
+            lan_host: String::new(),
+            lan_serve: false,
+            lan_port: 7777,
             game_id: "america".into(),
             lobby_code: String::new(),
             lobby_public: false,
@@ -109,6 +122,7 @@ impl Default for Config {
             entities: true,
             ent_radius: 80.0,
             ent_hz: 6,
+            ent_max: 8,
             local_population: false,
             peds_walk: true,
             drivers: true,
@@ -119,7 +133,28 @@ impl Default for Config {
     }
 }
 
+/// `IP:port` as typed: `http://` and any path are dropped, the port defaults
+/// to 7777, and anything with a space or a quote is not a host at all.
+pub fn clean_host(text: &str) -> String {
+    let t = text.trim();
+    let t = t.strip_prefix("http://").or_else(|| t.strip_prefix("ws://")).unwrap_or(t);
+    let t = t.split('/').next().unwrap_or("").trim();
+    if t.is_empty() || t.chars().any(|c| !(c.is_ascii_alphanumeric() || ".-:_".contains(c))) {
+        return String::new();
+    }
+    if t.contains(':') { t.to_string() } else { format!("{t}:7777") }
+}
+
 impl Config {
+    /// The node list to read: the LAN relay when one is named, else `nodes_url`.
+    pub fn nodes_url_effective(&self) -> String {
+        if self.lan_host.is_empty() {
+            self.nodes_url.clone()
+        } else {
+            format!("http://{}/nodes.json", self.lan_host)
+        }
+    }
+
     pub fn parse(text: &str) -> Config {
         let mut cfg = Config::default();
         for line in text.lines() {
@@ -135,6 +170,17 @@ impl Config {
                     cfg.enabled = !matches!(value.to_ascii_lowercase().as_str(), "0" | "off" | "no")
                 }
                 "nodes_url" if !value.is_empty() => cfg.nodes_url = value.into(),
+                "lan_host" => cfg.lan_host = clean_host(value),
+                "lan_serve" => {
+                    cfg.lan_serve = !matches!(value.to_ascii_lowercase().as_str(), "0" | "off" | "no" | "")
+                }
+                "lan_port" => {
+                    if let Ok(n) = value.parse::<u16>() {
+                        if n >= 1024 {
+                            cfg.lan_port = n;
+                        }
+                    }
+                }
                 "game_id" if !value.is_empty() => cfg.game_id = value.into(),
                 "lobby_code" | "lobby" => cfg.lobby_code = value.to_ascii_uppercase(),
                 "lobby_public" | "public_lobby" => {
@@ -166,6 +212,11 @@ impl Config {
                 "ent_radius" => {
                     if let Ok(n) = value.parse::<f32>() {
                         cfg.ent_radius = n.clamp(20.0, 300.0);
+                    }
+                }
+                "ent_max" => {
+                    if let Ok(n) = value.parse::<usize>() {
+                        cfg.ent_max = n.clamp(1, 24);
                     }
                 }
                 "ent_hz" => {
@@ -222,6 +273,12 @@ impl Config {
              # Where the node list comes from (no account needed: players without\n\
              # one are placed in the `crack` lobby, which is what this mod uses).\n\
              nodes_url={}\n\
+             # Local network, no Internet: `lan_host` is another PC's relay\n\
+             # (IP:port), or empty to use the Internet nodes above.  lan_serve=1\n\
+             # runs a relay in this game on lan_port, for the others to join.\n\
+             lan_host={}\n\
+             lan_serve={}\n\
+             lan_port={}\n\
              # The product the nodes must accept.\n\
              game_id={}\n\
              # A private lobby's 6-character code.  Leave it empty to create one:\n\
@@ -262,6 +319,9 @@ impl Config {
              ent_radius={}\n\
              # Neighbourhood packets per second (1-10).\n\
              ent_hz={}\n\
+             # At most this many peds and cars handed out (1-24): each one is a\n\
+             # puppet the client makes and keeps, so fewer is lighter.\n\
+             ent_max={}\n\
              # A client's own pedestrians and traffic: 1 keeps its own city (so\n\
              # the host's entities can be seen twice), 0 empties it while the\n\
              # host's world is coming in, so the street is the host's.\n\
@@ -305,6 +365,9 @@ impl Config {
 ",
             if c.enabled { 1 } else { 0 },
             c.nodes_url,
+            c.lan_host,
+            if c.lan_serve { 1 } else { 0 },
+            c.lan_port,
             c.game_id,
             c.lobby_code,
             if c.lobby_public { 1 } else { 0 },
@@ -319,6 +382,7 @@ impl Config {
             if c.entities { 1 } else { 0 },
             c.ent_radius,
             c.ent_hz,
+            c.ent_max,
             if c.local_population { 1 } else { 0 },
             if c.peds_walk { 1 } else { 0 },
             if c.drivers { 1 } else { 0 },
@@ -388,6 +452,21 @@ pub fn key_code(name: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lan_host_replaces_the_internet_nodes() {
+        let mut c = Config::parse("lan_host=192.168.1.20\nlan_serve=1\nlan_port=9000\n");
+        assert_eq!(c.lan_host, "192.168.1.20:7777");
+        assert!(c.lan_serve);
+        assert_eq!(c.lan_port, 9000);
+        assert_eq!(c.nodes_url_effective(), "http://192.168.1.20:7777/nodes.json");
+        c.lan_host.clear();
+        assert!(c.nodes_url_effective().starts_with("https://"));
+        assert_eq!(clean_host("http://10.0.0.5:8000/nodes.json"), "10.0.0.5:8000");
+        assert_eq!(clean_host("bad host"), "");
+        let back = Config::parse(&Config::parse("lan_host=10.0.0.5:8000\nlan_serve=1\n").to_text());
+        assert_eq!((back.lan_host.as_str(), back.lan_serve), ("10.0.0.5:8000", true));
+    }
 
     #[test]
     fn the_defaults_are_the_game_and_the_service() {

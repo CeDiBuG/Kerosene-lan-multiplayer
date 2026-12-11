@@ -20,6 +20,10 @@ path = "src/bin/multiprobe.rs"
 name = "synccheck"
 path = "src/bin/synccheck.rs"
 
+[[bin]]
+name = "lanrelay"
+path = "src/bin/lanrelay.rs"
+
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.145"

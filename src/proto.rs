@@ -347,6 +347,14 @@ pub struct State {
     /// The gun in this player's hands, when they have one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub g: Option<Gun>,
+    /// The model of the sender's ped, so the others draw the same character
+    /// (hex text, like a car's key); left out when unknown.
+    #[serde(default, with = "u64hex", skip_serializing_if = "is_zero")]
+    pub pm: u64,
+}
+
+fn is_zero(key: &u64) -> bool {
+    *key == 0
 }
 
 impl State {
@@ -363,6 +371,12 @@ impl State {
     /// Attaches the world this player owns; only a host has one.
     pub fn with_world(mut self, world: World) -> State {
         self.w = Some(world);
+        self
+    }
+
+    /// Says which character this player is.
+    pub fn with_model(mut self, model: u64) -> State {
+        self.pm = model;
         self
     }
 

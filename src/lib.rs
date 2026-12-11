@@ -26,6 +26,7 @@ pub mod model;
 pub mod net;
 pub mod netio;
 pub mod proto;
+pub mod relay;
 pub mod share;
 pub mod ws;
 

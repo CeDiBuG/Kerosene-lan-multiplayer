@@ -29,6 +29,9 @@ pub struct Local {
     pub vehicle: Option<Ride>,
     /// The gun in this player's hands, and whether it is firing.
     pub gun: Gun,
+    /// The model this player is (`GET_ENTITY_MODEL`), so the other side draws
+    /// the same character; `0` when unknown.
+    pub model: u64,
 }
 
 /// Another player, as their packets describe them.
@@ -44,6 +47,8 @@ pub struct Peer {
     pub vehicle: Option<Ride>,
     /// The gun this peer has in hand, as their own game read it.
     pub gun: Gun,
+    /// The character this peer plays, `0` when the packet did not say.
+    pub model: u64,
 }
 
 /// What the HUD says, and what `multiprobe` prints.
@@ -69,6 +74,11 @@ pub struct Status {
     pub since: Option<Instant>,
     /// Last line worth logging, so the fiber logs a change once.
     pub note: String,
+    /// The address (`IP:port`) the LAN relay running in this game is reached
+    /// at, when there is one.
+    pub lan_addr: String,
+    /// Why the LAN relay is not running although it was asked to.
+    pub lan_error: String,
 }
 
 /// A public lobby the service lists, as the Addons page shows it.
@@ -102,6 +112,11 @@ pub enum Command {
     Leave,
     /// Fetch the public lobby list again.
     Refresh,
+    /// Use the relay of another PC of the LAN (`IP:port`); empty goes back to
+    /// the Internet nodes.
+    LanHost(String),
+    /// Run a relay in this game, for the other PCs of the LAN.
+    LanServe(bool),
 }
 
 pub struct Shared {
@@ -390,6 +405,7 @@ mod tests {
             seen: Instant::now(),
             vehicle: None,
             gun: Gun::default(),
+            model: 0,
         }
     }
 
@@ -504,6 +520,7 @@ mod tests {
             at: Instant::now(),
             vehicle: None,
             gun: Gun::default(),
+            model: 0,
         }));
         assert_eq!(s.local().unwrap().p, [1.0, 2.0, 3.0]);
         s.set_local(None);

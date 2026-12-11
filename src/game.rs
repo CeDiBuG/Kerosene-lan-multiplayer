@@ -1626,7 +1626,7 @@ unsafe fn nearby(hook: &Hook, ped: Entity, cfg: &Config, skip: &[Entity]) -> Vec
     }
     let mut taken: Vec<Entity> = Vec::new();
     for e in found {
-        if out.len() >= MAX_REMOTE {
+        if out.len() >= cfg.ent_max.clamp(1, MAX_REMOTE) {
             break;
         }
         if e == ped || Some(e) == own || taken.contains(&e) || !unsafe { exists(hook, e) } {
@@ -1660,7 +1660,7 @@ unsafe fn nearby(hook: &Hook, ped: Entity, cfg: &Config, skip: &[Entity]) -> Vec
     out.sort_by(|a, b| {
         apart(here, a.p).total_cmp(&apart(here, b.p))
     });
-    out.truncate(MAX_REMOTE);
+    out.truncate(cfg.ent_max.clamp(1, MAX_REMOTE));
     out
 }
 
@@ -3363,6 +3363,7 @@ fn legs_step(
                 seen: clock + Duration::from_secs_f32(stamp),
                 vehicle: None,
                 gun: Gun::default(),
+                model: 0,
             },
         ));
     }
@@ -3636,17 +3637,30 @@ unsafe fn ride_along(
         puppet.ride = None;
     }
     if puppet.ride.is_none() {
-        if !unsafe { stream.ready(hook, ride.m, now) } {
+        let mut model = ride.m;
+        if !unsafe { stream.ready(hook, model, now) } {
+            if stream.waited(model, now) < CAR_PATIENCE {
+                spawn_note(
+                    hook,
+                    &format!(
+                        "peer's car 0x{:016X} is not streamed: drawing the player on foot",
+                        ride.m
+                    ),
+                );
+                return false;
+            }
+            // The car never came: a car of the mod's own, so the player is in
+            // one and not walking beside it.
+            model = FALLBACK_CAR;
+            if !unsafe { stream.ready(hook, model, now) } {
+                return false;
+            }
             spawn_note(
                 hook,
-                &format!(
-                    "peer's car 0x{:016X} is not streamed: drawing the player on foot",
-                    ride.m
-                ),
+                &format!("peer's car 0x{:016X} will not stream: using 0x{FALLBACK_CAR:016X}", ride.m),
             );
-            return false;
         }
-        match spawner.vehicle(hook, ride.m, ride.p, ride.h) {
+        match spawner.vehicle(hook, model, ride.p, ride.h) {
             Ok(car) => {
                 unsafe {
                     show_ped(hook, car);
@@ -3710,9 +3724,18 @@ unsafe fn ride_along(
     true
 }
 
+/// How long a peer's own character gets to stream in before the double is made
+/// of the mod's configured model instead.
+const MODEL_PATIENCE: Duration = Duration::from_secs(12);
+
 /// A remote player drawn in this world.
 struct Puppet {
     entity: Entity,
+    /// The character the peer said it was when this double was decided on, and
+    /// when the double was first wanted: a model that never streams in is
+    /// given up on for the mod's own after a while.
+    want: u64,
+    born: Instant,
     p: [f32; 3],
     h: f32,
     retry: Instant,
@@ -3815,9 +3838,21 @@ unsafe fn retire(hook: &Hook, remote: &mut Remote) {
 struct Stream {
     loaded: HashMap<u64, bool>,
     asked: HashMap<u64, Instant>,
+    first: HashMap<u64, Instant>,
 }
 
+/// A car every build streams in (a Kerosene spawn that loaded on both PCs):
+/// what a peer's car is drawn as when its own model will not come.
+const FALLBACK_CAR: u64 = 0xEAAF_21F3_8026_627D;
+/// How long a peer's own car gets to stream in before the fallback is used.
+const CAR_PATIENCE: Duration = Duration::from_secs(6);
+
 impl Stream {
+    /// How long `key` has been asked for without arriving.
+    fn waited(&self, key: u64, now: Instant) -> Duration {
+        self.first.get(&key).map(|at| now.saturating_duration_since(*at)).unwrap_or_default()
+    }
+
     /// Whether `key` is in memory, asking for it when it is not.
     unsafe fn ready(&mut self, hook: &Hook, key: u64, now: Instant) -> bool {
         if key == 0 {
@@ -3826,6 +3861,7 @@ impl Stream {
         if self.loaded.get(&key).copied().unwrap_or(false) {
             return true;
         }
+        self.first.entry(key).or_insert(now);
         let ask = self.asked.entry(key).or_insert(now);
         if now >= *ask {
             *ask = now + Duration::from_secs(1);
@@ -4562,6 +4598,7 @@ unsafe fn tick(
         // the other side drives it instead of watching a ped chase it.
         let vehicle = unsafe { ride_of(hook, ped) };
         gun = unsafe { gun_of(hook, ped) };
+        let model = unsafe { cell(hook, id::GET_ENTITY_MODEL, &ped.cells()) };
         if vehicle.is_none() && !dead {
             on_foot = Some((p, h));
         }
@@ -4573,6 +4610,7 @@ unsafe fn tick(
             at: now,
             vehicle,
             gun,
+            model,
         }));
         // What this game has: the host sends it, the clients copy it.
         shared.set_local_world(Some(unsafe { world_of(hook, ped) }));
@@ -4644,6 +4682,8 @@ unsafe fn tick(
     for (uid, peer) in &peers {
         let puppet = puppets.entry(uid.clone()).or_insert(Puppet {
             entity: Entity::default(),
+            want: peer.model,
+            born: now,
             p: peer.p,
             h: peer.h,
             retry: now,
@@ -4684,6 +4724,9 @@ unsafe fn tick(
             let (key, streamed) = if far_copy {
                 let key = model::key_of(LEGS_STREET_MODEL).unwrap_or(0);
                 (key, unsafe { neighbourhood.stream.ready(hook, key, now) })
+            } else if peer.model != 0 && now.duration_since(puppet.born) < MODEL_PATIENCE {
+                // The character the peer plays, once it has streamed in.
+                (peer.model, unsafe { neighbourhood.stream.ready(hook, peer.model, now) })
             } else {
                 (models.key(), ready)
             };
@@ -4697,6 +4740,7 @@ unsafe fn tick(
                             give_gait(hook, entity);
                         }
                         puppet.entity = entity;
+                        puppet.want = peer.model;
                         puppet.p = peer.p;
                         puppet.h = peer.h;
                         puppet.glide = Glide::new(peer.p, peer.h, now);
@@ -4726,6 +4770,16 @@ unsafe fn tick(
                     }
                 }
             }
+            continue;
+        }
+        // The peer changed character (or told us which one at last): the double
+        // is made again as that one.
+        if peer.model != 0 && peer.model != puppet.want && !is_far_copy(uid) {
+            puppet.want = peer.model;
+            puppet.born = now;
+            unsafe { delete(hook, puppet.entity) };
+            puppet.entity = Entity::default();
+            puppet.retry = now;
             continue;
         }
         // One packet is one thing to copy: between two of them the puppet walks,

@@ -135,6 +135,32 @@ impl Want {
                 shared.bump_epoch();
             }
             Command::Refresh => shared.ask_lobbies(),
+            Command::LanHost(host) => {
+                let host = crate::config::clean_host(&host);
+                let mut cfg = live.config();
+                cfg.lan_host = host.clone();
+                live.save(&cfg);
+                shared.bump_epoch();
+                (log)(&if host.is_empty() {
+                    "multi: using the Internet nodes".to_string()
+                } else {
+                    format!("multi: using the LAN relay at {host}")
+                });
+            }
+            Command::LanServe(on) => {
+                let mut cfg = live.config();
+                cfg.lan_serve = on;
+                // Serving here and playing here: this game joins its own relay.
+                if on && cfg.lan_host.is_empty() {
+                    cfg.lan_host = format!("127.0.0.1:{}", cfg.lan_port);
+                }
+                if !on && cfg.lan_host.starts_with("127.0.0.1:") {
+                    cfg.lan_host.clear();
+                }
+                live.save(&cfg);
+                shared.bump_epoch();
+                (log)(&format!("multi: LAN server {}", if on { "on" } else { "off" }));
+            }
         }
     }
 }
@@ -150,6 +176,13 @@ pub fn run(shared: Arc<Shared>, live: Arc<Live>, log: Log) -> ! {
     let _ = std::thread::Builder::new()
         .name("multi-lobbies".into())
         .spawn(move || listing(listed, listing_live, listing_log));
+
+    let served = Arc::clone(&shared);
+    let serving_live = Arc::clone(&live);
+    let serving_log = Arc::clone(&log);
+    let _ = std::thread::Builder::new()
+        .name("multi-lan".into())
+        .spawn(move || lan_server(served, serving_live, serving_log));
 
     let mut want = Want::default();
     let mut backoff = 2u64;
@@ -234,6 +267,55 @@ pub fn run(shared: Arc<Shared>, live: Arc<Live>, log: Log) -> ! {
     }
 }
 
+/// Keeps the LAN relay in this game running while `lan_serve` says so, on the
+/// port `lan_port` names, and stops it when that changes.
+fn lan_server(shared: Arc<Shared>, live: Arc<Live>, log: Log) -> ! {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut running: Option<(u16, Arc<AtomicBool>)> = None;
+    loop {
+        let cfg = live.config();
+        let wanted = cfg.lan_serve.then_some(cfg.lan_port);
+        if let Some((port, stop)) = &running {
+            // A relay that could not start stays stopped until the switch or the
+            // port changes, rather than being retried twice a second.
+            if wanted != Some(*port) {
+                stop.store(true, Ordering::Relaxed);
+                running = None;
+                shared.update(|s| s.lan_addr.clear());
+            }
+        }
+        if running.is_none()
+            && let Some(port) = wanted
+        {
+            let stop = Arc::new(AtomicBool::new(false));
+            let (flag, line_log) = (Arc::clone(&stop), Arc::clone(&log));
+            let failed = Arc::clone(&shared);
+            let spawned = std::thread::Builder::new().name("lan-relay".into()).spawn(move || {
+                let relay_log: crate::relay::Log = Arc::new(move |line: &str| (line_log)(line));
+                if let Err(why) = crate::relay::serve(port, Arc::clone(&flag), relay_log) {
+                    failed.update(|s| {
+                        s.lan_error = why;
+                        s.lan_addr.clear();
+                    });
+                    flag.store(true, Ordering::Relaxed);
+                }
+            });
+            if spawned.is_ok() {
+                let ip = crate::relay::local_ip().unwrap_or_else(|| "this PC's IP".into());
+                shared.update(|s| {
+                    s.lan_error.clear();
+                    s.lan_addr = format!("{ip}:{port}");
+                });
+                running = Some((port, stop));
+            }
+        }
+        if wanted.is_none() {
+            shared.update(|s| s.lan_error.clear());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// The node list, as the public service publishes it.
 pub fn fetch_nodes(url: &str) -> Result<Vec<Node>, String> {
     let url = Url::parse(url)?;
@@ -296,7 +378,7 @@ fn session(
     log: &Log,
     epoch: u64,
 ) -> Result<(), String> {
-    let nodes = fetch_nodes(&cfg.nodes_url)?;
+    let nodes = fetch_nodes(&cfg.nodes_url_effective())?;
     let version = live.version();
     let mut order = pick_all(&nodes, cfg)?;
     // A public lobby lives on the node the list named: try that one first.
@@ -477,7 +559,7 @@ fn relay(
                 // What is in this player's hands, so the other side can put the
                 // same gun in the puppet's: a player carrying a rifle reads as
                 // one from across the street, not as a man with empty hands.
-                packet = packet.with_gun(local.gun);
+                packet = packet.with_gun(local.gun).with_model(local.model);
                 // The host's game owns the clock, the weather and the police;
                 // the other clients copy them (see `game::follow`).
                 if role == HOST
@@ -678,7 +760,7 @@ fn listing(shared: Arc<Shared>, live: Arc<Live>, log: Log) -> ! {
             let fresh = shared.rooms().at.is_none_or(|at| at.elapsed() > Duration::from_secs(3));
             if fresh {
                 let cfg = live.config();
-                let url = lobbies_url(&cfg.nodes_url, &cfg.game_id);
+                let url = lobbies_url(&cfg.nodes_url_effective(), &cfg.game_id);
                 match fetch_lobbies(&url) {
                     Ok(list) => shared.set_rooms(list, String::new()),
                     Err(why) => {
@@ -782,6 +864,7 @@ fn handle(
                     seen: Instant::now(),
                     vehicle: state.v,
                     gun: state.g.unwrap_or_else(Gun::default),
+                    model: state.pm,
                 },
             );
             Ok(false)
