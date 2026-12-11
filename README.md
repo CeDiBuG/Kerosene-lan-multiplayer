@@ -7,9 +7,15 @@ This repository is **the mod only**. [Kerosene](https://kerosene.gg), the menu t
 carries the mod's page, is a separate project: nothing here needs its sources,
 and nothing here is part of the emulator.
 
-There is no server of ours. The [ROCKNITE](https://online-services.rocknite-studio.com/nodes.json)
+There is no server of ours. By default the [ROCKNITE](https://online-services.rocknite-studio.com/nodes.json)
 nodes relay each player's packets to the other members of the lobby, which is
 what makes it work behind NAT without anyone hosting anything.
+
+**This fork adds a LAN mode**: the relay can run on one of your own PCs, so a
+group on the same network plays without Internet. It is built into the mod
+(*host a LAN server* in the menu) and also ships as a standalone program,
+**`lanrelay.exe`**, for a PC that is not running the game. See
+[Playing on a LAN](#playing-on-a-lan-without-internet).
 
 Inside a lobby one player is the **host**: the one who created it. Its game also
 owns the world the others copy — the clock, the sky and the wanted level — so the
@@ -62,35 +68,78 @@ Any key name works (`tab`, `shift`, `f7`, `p`, `0x12`).
 
 ## Playing on a LAN, without Internet
 
-The mod can run its own relay, so a lobby lives on one PC of your network and
-nothing leaves the house. It speaks the same protocol as the ROCKNITE nodes
-([`src/relay.rs`](src/relay.rs)): no TLS, no account, meant for a trusted LAN.
+The mod speaks the ROCKNITE node protocol itself ([`src/relay.rs`](src/relay.rs)),
+so a lobby can live on one PC of your network and nothing leaves the house. No
+TLS, no account: it is meant for a trusted LAN. Lobbies exist only as long as the
+relay runs.
 
-**In the game** (Kerosene menu > Addons > Kerosene Multi > Multiplayer >
-**Local network**):
+There are two ways to run that relay. Both listen on **TCP port 7777** and are
+joined the same way.
 
-| Row | What it does |
+| | Host in the game | `lanrelay.exe` |
+|---|---|---|
+| What it is | The relay runs inside the game process (`Multi.asi`). | A small console program, no game needed. |
+| Use it when | One of the players hosts. | A PC or server relays for everyone, or you want it up before the game starts. |
+| Start | Menu: *Host a LAN server on this PC*. | Double-click it, or `lanrelay.exe --port 9000`. |
+| Stop | Switch the row off. | Close the window (`Ctrl+C`). |
+
+### 1. Open the port (the PC that relays)
+
+Windows asks the first time; allow it on **Private** networks. Or, once, in an
+administrator PowerShell:
+
+```powershell
+New-NetFirewallRule -DisplayName "Kerosene Multi LAN" -Direction Inbound -Protocol TCP -LocalPort 7777 -Action Allow -Profile Private
+```
+
+### 2a. Host in the game
+
+Kerosene menu > Addons > Kerosene Multi > Multiplayer:
+
+1. Switch **On**.
+2. **Local network (no Internet)** > **Host a LAN server on this PC**. **Your
+   address** shows what the others type, like `192.168.1.20:7777`.
+3. Back on the Multiplayer page: **Create a private lobby**. A 6-character code
+   appears.
+
+### 2b. Or host with `lanrelay.exe`
+
+```powershell
+.\lanrelay.exe              # port 7777
+.\lanrelay.exe --port 9000  # another port
+```
+
+It prints the address to use (`192.168.1.20:7777`) and a line for every lobby,
+join and leave. Every player, the host's PC included, then *joins* it as below.
+Only one relay can use a port: do not run `lanrelay.exe` and the in-game host on
+the same PC and the same port.
+
+### 3. Join (every other PC)
+
+1. Switch **On**.
+2. **Local network (no Internet)** > **Join a LAN server** = the address above.
+   The port 7777 is assumed when you type only the IP.
+3. Multiplayer page > **Join with a code** = the host's code.
+
+**Use the Internet instead** forgets the LAN server. **Network** shows which of
+the two the mod plays on.
+
+### Settings
+
+The same things live in `Multi/settings.ini`:
+
+| Key | Meaning |
 |---|---|
-| `Host a LAN server on this PC` | Runs the relay inside the game (port 7777, `lan_port`). The game then plays on it too. |
-| `Your address` | What the other players type, like `192.168.1.20:7777`. |
-| `Join a LAN server` | The host's address; empty goes back to the Internet. |
-| `Use the Internet instead` | Forgets the LAN server. |
-| `Network` | Which of the two the mod plays on right now. |
+| `lan_host=192.168.1.20:7777` | The relay to use. Empty: the Internet nodes. |
+| `lan_serve=1` | Run the relay inside this game. |
+| `lan_port=7777` | Port of that relay (1024 and up). |
+| `nodes_url=http://192.168.1.20:7777/nodes.json` | The long way of `lan_host`. |
 
-1. Host: switch `On`, `Host a LAN server on this PC`, then `Create a private
-   lobby` on the Multiplayer page: it shows a 6-character code. Windows may ask
-   to let the game through its firewall: allow it on *Private* networks.
-2. Everyone else: switch `On`, type the host's address under `Join a LAN
-   server`, then `Join with a code` on the Multiplayer page.
+### If a client lags
 
-The same keys are in `Multi/settings.ini`: `lan_host=` (the host's address),
-`lan_serve=1`, `lan_port=`. A PC without the game can host with
-`lanrelay.exe` ([`src/bin/lanrelay.rs`](src/bin/lanrelay.rs)); it prints the
-address to use. Lobbies live only as long as the relay does.
-
-If a client stutters, the host's street is the usual cause: lower `ent_max`
-(peds and cars handed out, default 8) or set `entities=0`. `ViceHook.log` has a
-`load: N passes a second` line every ten seconds that shows it.
+The host's street is the usual cause: lower `ent_max` (peds and cars handed out,
+default 8) or set `entities=0`. `ViceHook.log` has a `load: N passes a second`
+line every ten seconds that shows it.
 
 ## Install on Windows, no Wine
 
